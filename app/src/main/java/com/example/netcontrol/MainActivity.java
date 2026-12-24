@@ -164,7 +164,14 @@ public class MainActivity extends Activity {
                     .show();
             }
         });
-        setContentView(web);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        Button copy = new Button(this);
+        copy.setText("📋 انسخ تركيب الصفحة (للمطور)");
+        copy.setOnClickListener(v -> copyStructure());
+        page.addView(copy);
+        page.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(page);
         web.loadUrl("http://" + host);
         if (path.length > 0) follow(web, host, path, 0, 0);
     }
@@ -190,6 +197,31 @@ public class MainActivity extends Activity {
                 else follow(target, host, path, step, tries + 1);
             });
         }, 1000);
+    }
+
+    // Field names only: typed values are never read, so passwords and the Wi-Fi name stay on the phone.
+    private void copyStructure() {
+        if (web == null) return;
+        String js = "(function(){var out=[];function walk(d){"
+            + "d.querySelectorAll('input,select,textarea,button,a[id],h1,h2').forEach(function(e){"
+            + "if(!e.getClientRects().length)return;"
+            + "var t=e.tagName.toLowerCase();var line=t+' id='+e.id+' type='+(e.type||'');"
+            + "if(t==='button'||t==='a'||t==='h1'||t==='h2')line+=' text='+(e.textContent||'').trim().slice(0,40);"
+            + "if(t==='input'&&(e.type==='button'||e.type==='submit'))line+=' text='+e.value;"
+            + "out.push(line);});"
+            + "d.querySelectorAll('iframe,frame').forEach(function(f){try{walk(f.contentDocument);}catch(x){}});}"
+            + "walk(document);return out.join('\\n');})()";
+        web.evaluateJavascript(js, result -> {
+            try {
+                String text = (String) new org.json.JSONTokener(result).nextValue();
+                if (text.length() > 6000) text = text.substring(0, 6000);
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(ClipData.newPlainText("page", text));
+                Toast.makeText(this, "اتنسخ، الصقه في الشات", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "معرفتش أقرا الصفحة", Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void scan() {
