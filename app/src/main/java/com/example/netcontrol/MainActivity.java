@@ -31,6 +31,7 @@ import java.util.concurrent.*;
 public class MainActivity extends Activity {
     private LinearLayout root;
     private WebView web;
+    private boolean atHome;
     private SharedPreferences prefs;
 
     @Override
@@ -43,7 +44,13 @@ public class MainActivity extends Activity {
     private void showHome() {
         web = null;
         newScreen();
+        atHome = true;
         button("⚙️ إعدادات الراوتر", v -> openRouter());
+        text("اختصارات ZTE H188A (سجل دخول وهو يكمل لوحده)");
+        button("📶 اسم وباسورد الواي فاي", v -> openRouter("Local Network", "WLAN", "WLAN SSID Configuration"));
+        button("🔄 إعادة تشغيل الراوتر", v -> openRouter("Management & Diagnosis", "System Management", "Device Management"));
+        button("🚫 حظر جهاز", v -> openRouter("Local Network", "WLAN", "WLAN Advanced"));
+        button("📈 حالة وسرعة خط DSL", v -> openRouter("Internet", "Status", "DSL"));
         button("📱 الأجهزة المتصلة", v -> scan());
         button("ℹ️ معلومات الشبكة", v -> info());
         button("⏱️ اختبار سرعة الاستجابة (Ping)", v -> ping());
@@ -52,6 +59,7 @@ public class MainActivity extends Activity {
     }
 
     private void newScreen() {
+        atHome = false;
         ScrollView scroll = new ScrollView(this);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -111,7 +119,8 @@ public class MainActivity extends Activity {
         return saved.isEmpty() ? gateway() : saved;
     }
 
-    private void openRouter() {
+    private void openRouter(String... path) {
+        atHome = false;
         final String host = routerHost();
         web = new WebView(this);
         web.getSettings().setJavaScriptEnabled(true);
@@ -157,6 +166,30 @@ public class MainActivity extends Activity {
         });
         setContentView(web);
         web.loadUrl("http://" + host);
+        if (path.length > 0) follow(web, host, path, 0, 0);
+    }
+
+    // Clicks menu entries by their visible text, one per second, waiting through the login page.
+    private void follow(WebView target, String host, String[] path, int step, int tries) {
+        if (step >= path.length) return;
+        if (web != target) return;
+        if (tries > 90 || (step > 0 && tries > 8)) {
+            Toast.makeText(this, "كمل من القائمة: " + String.join(" > ", path), Toast.LENGTH_LONG).show();
+            return;
+        }
+        target.postDelayed(() -> {
+            if (web != target) return;
+            if (target.getUrl() == null || !host.equals(android.net.Uri.parse(target.getUrl()).getHost())) return;
+            String js = "(function(want){"
+                + "var all=document.querySelectorAll('a,span,li,div,td,p,h1,h2,h3');"
+                + "for(var i=all.length-1;i>=0;i--){var e=all[i];"
+                + "if(e.getClientRects().length&&(e.textContent||'').trim().toLowerCase()===want){e.click();return true;}}"
+                + "return false;})(" + org.json.JSONObject.quote(path[step].toLowerCase(Locale.ROOT)) + ")";
+            target.evaluateJavascript(js, done -> {
+                if ("true".equals(done)) follow(target, host, path, step + 1, 0);
+                else follow(target, host, path, step, tries + 1);
+            });
+        }, 1000);
     }
 
     private void scan() {
@@ -270,7 +303,7 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (web != null && web.canGoBack()) web.goBack();
-        else if (web != null || root.getChildCount() != 6) showHome();
+        else if (!atHome) showHome();
         else super.onBackPressed();
     }
 }
