@@ -47,7 +47,8 @@ public class MainActivity extends Activity {
         atHome = true;
         button("⚙️ إعدادات الراوتر", v -> openRouter());
         text("اختصارات ZTE H188A (سجل دخول وهو يكمل لوحده)");
-        button("📶 اسم وباسورد الواي فاي", v -> openRouter("Local Network", "WLAN", "WLAN SSID Configuration"));
+        button("📶 تغيير واي فاي 2.4GHz", v -> openWifi(0));
+        button("📶 تغيير واي فاي 5GHz", v -> openWifi(2));
         button("🔄 إعادة تشغيل الراوتر", v -> openRouter("Management & Diagnosis", "System Management", "Device Management"));
         button("🚫 حظر جهاز", v -> openRouter("Local Network", "WLAN", "WLAN Advanced"));
         button("📈 حالة وسرعة خط DSL", v -> openRouter("Internet", "Status", "DSL"));
@@ -197,6 +198,114 @@ public class MainActivity extends Activity {
                 else follow(target, host, path, step, tries + 1);
             });
         }, 1000);
+    }
+
+    // Native Wi-Fi screen: the router page stays underneath and is driven by its element ids (ZTE H188A).
+    private void openWifi(int index) {
+        openRouter();
+        final WebView target = web;
+        Toast.makeText(this, "سجل دخول لو طلب، واستنى الشاشة تظهر", Toast.LENGTH_LONG).show();
+        reachWifi(target, index, 0);
+    }
+
+    private static final String SEEN =
+        "function seen(id){var e=document.getElementById(id);return e&&e.getClientRects().length?e:null;}";
+
+    private void reachWifi(WebView target, int index, int tries) {
+        if (web != target) return;
+        if (tries > 60) {
+            Toast.makeText(this, "معرفتش أوصل لإعدادات الواي فاي، كمل من الصفحة", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String js = "(function(i){" + SEEN
+            + "var f=seen('ESSID:'+i);if(f)return f.value;"
+            + "var ids=['instName_WLANSSIDConf:'+i,'WLANSSIDConfBar','wlanConfig','localnet'];"
+            + "for(var k=0;k<ids.length;k++){var e=seen(ids[k]);if(e){e.click();break;}}"
+            + "return null;})(" + index + ")";
+        target.postDelayed(() -> {
+            if (web != target) return;
+            target.evaluateJavascript(js, result -> {
+                if (web != target) return;
+                if (result == null || result.equals("null")) {
+                    reachWifi(target, index, tries + 1);
+                    return;
+                }
+                try {
+                    wifiForm(target, index, (String) new org.json.JSONTokener(result).nextValue());
+                } catch (Exception e) {
+                    reachWifi(target, index, tries + 1);
+                }
+            });
+        }, 2000);
+    }
+
+    private void wifiForm(WebView target, int index, String currentName) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        form.setPadding(32, 32, 32, 32);
+        form.setBackgroundColor(0xFFFFFFFF);
+        form.setClickable(true);
+
+        TextView title = new TextView(this);
+        title.setText(index == 0 ? "واي فاي 2.4GHz" : "واي فاي 5GHz");
+        title.setTextSize(22);
+        EditText name = new EditText(this);
+        name.setHint("اسم الشبكة");
+        name.setSingleLine(true);
+        name.setText(currentName);
+        EditText pass = new EditText(this);
+        pass.setHint("باسورد جديد (سيبه فاضي لو مش هتغيره)");
+        pass.setInputType(129);
+        CheckBox show = new CheckBox(this);
+        show.setText("إظهار الباسورد");
+        show.setOnCheckedChangeListener((b, on) -> pass.setInputType(on ? 145 : 129));
+        Button save = new Button(this);
+        save.setText("💾 حفظ");
+        save.setTextSize(18);
+
+        form.addView(title);
+        form.addView(name);
+        form.addView(pass);
+        form.addView(show);
+        form.addView(save);
+        addContentView(form, new android.view.ViewGroup.LayoutParams(-1, -1));
+
+        save.setOnClickListener(v -> {
+            String n = name.getText().toString();
+            String k = pass.getText().toString();
+            if (n.isEmpty() || n.length() > 32) {
+                name.setError("من 1 إلى 32 حرف");
+                return;
+            }
+            if (!k.isEmpty() && !k.matches("[\\x20-\\x7E]{8,63}")) {
+                pass.setError("من 8 إلى 63 حرف إنجليزي أو أرقام أو رموز");
+                return;
+            }
+            new AlertDialog.Builder(this)
+                .setMessage("هتحفظ التغيير؟ ممكن الموبايل يفصل من الواي فاي وتحتاج تتصل تاني.")
+                .setPositiveButton("حفظ", (d, w) -> saveWifi(target, index, n, k, form))
+                .setNegativeButton("إلغاء", null)
+                .show();
+        });
+    }
+
+    private void saveWifi(WebView target, int index, String name, String pass, View form) {
+        if (web != target) return;
+        String js = "(function(i,n,k){" + SEEN
+            + "function put(e,v){e.focus();e.value=v;['input','keyup','change','blur'].forEach(function(t){"
+            + "e.dispatchEvent(new Event(t,{bubbles:true}));});}"
+            + "var s=seen('ESSID:'+i),b=seen('Btn_apply_WLANSSIDConf:'+i);if(!s||!b)return false;"
+            + "if(k){var p=document.getElementById('KeyPassphrase:'+i);if(!p)return false;put(p,k);"
+            + "var f=seen('FakePasKeyPassphrase:'+i);if(f)put(f,k);}"
+            + "put(s,n);b.click();return true;})(" + index + ","
+            + org.json.JSONObject.quote(name) + "," + org.json.JSONObject.quote(pass) + ")";
+        target.evaluateJavascript(js, done -> {
+            ((android.view.ViewGroup) form.getParent()).removeView(form);
+            Toast.makeText(this, "true".equals(done)
+                ? "اتبعت للراوتر. اتأكد من الصفحة إنه اتحفظ"
+                : "محصلش حفظ، عدل من الصفحة", Toast.LENGTH_LONG).show();
+        });
     }
 
     // Field names only: typed values are never read, so passwords and the Wi-Fi name stay on the phone.
