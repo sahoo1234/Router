@@ -1,0 +1,276 @@
+package com.example.netcontrol;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.RouteInfo;
+import android.net.http.SslError;
+import android.os.Bundle;
+import android.view.View;
+import android.webkit.HttpAuthHandler;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.*;
+
+import java.net.ConnectException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.security.SecureRandom;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class MainActivity extends Activity {
+    private LinearLayout root;
+    private WebView web;
+    private SharedPreferences prefs;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = getSharedPreferences("app", MODE_PRIVATE);
+        showHome();
+    }
+
+    private void showHome() {
+        web = null;
+        newScreen();
+        button("⚙️ إعدادات الراوتر", v -> openRouter());
+        button("📱 الأجهزة المتصلة", v -> scan());
+        button("ℹ️ معلومات الشبكة", v -> info());
+        button("⏱️ اختبار سرعة الاستجابة (Ping)", v -> ping());
+        button("🔑 توليد باسورد قوي", v -> password());
+        button("✏️ تغيير عنوان الراوتر", v -> editAddress());
+    }
+
+    private void newScreen() {
+        ScrollView scroll = new ScrollView(this);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        root.setPadding(32, 32, 32, 32);
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+
+    private void button(String label, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(18);
+        b.setOnClickListener(action);
+        root.addView(b);
+    }
+
+    private TextView text(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(16);
+        t.setPadding(0, 20, 0, 20);
+        root.addView(t);
+        return t;
+    }
+
+    private LinkProperties link() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        Network n = cm.getActiveNetwork();
+        return n == null ? null : cm.getLinkProperties(n);
+    }
+
+    private String gateway() {
+        LinkProperties lp = link();
+        if (lp != null) {
+            for (RouteInfo r : lp.getRoutes()) {
+                if (r.isDefaultRoute() && r.getGateway() instanceof Inet4Address) {
+                    return r.getGateway().getHostAddress();
+                }
+            }
+        }
+        return "192.168.1.1";
+    }
+
+    private String myIp() {
+        LinkProperties lp = link();
+        if (lp != null) {
+            for (LinkAddress a : lp.getLinkAddresses()) {
+                if (a.getAddress() instanceof Inet4Address) return a.getAddress().getHostAddress();
+            }
+        }
+        return null;
+    }
+
+    private String routerHost() {
+        String saved = prefs.getString("host", "");
+        return saved.isEmpty() ? gateway() : saved;
+    }
+
+    private void openRouter() {
+        final String host = routerHost();
+        web = new WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setBuiltInZoomControls(true);
+        web.getSettings().setDisplayZoomControls(false);
+        web.getSettings().setUseWideViewPort(true);
+        web.getSettings().setLoadWithOverviewMode(true);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onReceivedSslError(WebView v, SslErrorHandler h, SslError e) {
+                if (!host.equals(android.net.Uri.parse(e.getUrl()).getHost())) {
+                    h.cancel();
+                    return;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                    .setMessage("شهادة الراوتر غير موثقة. تكمل لو انت على شبكتك فقط.")
+                    .setPositiveButton("كمل", (d, w) -> h.proceed())
+                    .setNegativeButton("إلغاء", (d, w) -> h.cancel())
+                    .setOnCancelListener(d -> h.cancel())
+                    .show();
+            }
+
+            @Override
+            public void onReceivedHttpAuthRequest(WebView v, HttpAuthHandler h, String authHost, String realm) {
+                LinearLayout box = new LinearLayout(MainActivity.this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                EditText user = new EditText(MainActivity.this);
+                user.setHint("اسم المستخدم");
+                EditText pass = new EditText(MainActivity.this);
+                pass.setHint("الباسورد");
+                pass.setInputType(129);
+                box.addView(user);
+                box.addView(pass);
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("دخول الراوتر")
+                    .setView(box)
+                    .setPositiveButton("دخول", (d, w) -> h.proceed(user.getText().toString(), pass.getText().toString()))
+                    .setNegativeButton("إلغاء", (d, w) -> h.cancel())
+                    .setOnCancelListener(d -> h.cancel())
+                    .show();
+            }
+        });
+        setContentView(web);
+        web.loadUrl("http://" + host);
+    }
+
+    private void scan() {
+        newScreen();
+        String ip = myIp();
+        if (ip == null) {
+            text("اتصل بالواي فاي الأول");
+            button("رجوع", v -> showHome());
+            return;
+        }
+        TextView status = text("جاري الفحص...");
+        button("رجوع", v -> showHome());
+        final LinearLayout screen = root;
+        final String prefix = ip.substring(0, ip.lastIndexOf('.') + 1);
+        final String gw = gateway();
+        new Thread(() -> {
+            ExecutorService pool = Executors.newFixedThreadPool(40);
+            List<String> found = Collections.synchronizedList(new ArrayList<>());
+            for (int i = 1; i < 255; i++) {
+                final String target = prefix + i;
+                pool.execute(() -> { if (alive(target)) found.add(target); });
+            }
+            pool.shutdown();
+            try { pool.awaitTermination(3, TimeUnit.MINUTES); } catch (InterruptedException ignored) { }
+            runOnUiThread(() -> {
+                if (root != screen) return;
+                found.sort(Comparator.comparingInt(s -> Integer.parseInt(s.substring(s.lastIndexOf('.') + 1))));
+                status.setText("عدد الأجهزة اللي ردت: " + found.size() + "\nاضغط على جهاز عشان تسميه");
+                for (String d : found) {
+                    String name = prefs.getString("name_" + d, d.equals(gw) ? "الراوتر" : d.equals(ip) ? "موبايلك" : "جهاز غير معروف");
+                    button(name + "\n" + d, v -> rename(d));
+                }
+            });
+        }).start();
+    }
+
+    private boolean alive(String host) {
+        try {
+            if (InetAddress.getByName(host).isReachable(700)) return true;
+        } catch (Exception ignored) { }
+        for (int port : new int[]{80, 443, 445, 62078}) {
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress(host, port), 300);
+                return true;
+            } catch (ConnectException e) {
+                if (String.valueOf(e.getMessage()).contains("ECONNREFUSED")) return true;
+            } catch (Exception ignored) { }
+        }
+        return false;
+    }
+
+    private void rename(String ip) {
+        EditText input = new EditText(this);
+        new AlertDialog.Builder(this).setTitle("اسم الجهاز " + ip).setView(input)
+            .setPositiveButton("حفظ", (d, w) -> {
+                prefs.edit().putString("name_" + ip, input.getText().toString()).apply();
+                scan();
+            }).show();
+    }
+
+    private void info() {
+        newScreen();
+        LinkProperties lp = link();
+        StringBuilder dns = new StringBuilder();
+        if (lp != null) for (InetAddress a : lp.getDnsServers()) dns.append("\n").append(a.getHostAddress());
+        text("عنوان موبايلك: " + myIp() + "\nعنوان الراوتر: " + gateway() + "\nDNS:" + dns);
+        button("رجوع", v -> showHome());
+    }
+
+    private void ping() {
+        newScreen();
+        TextView out = text("جاري القياس...");
+        button("رجوع", v -> showHome());
+        final String gw = routerHost();
+        new Thread(() -> {
+            String result = "الراوتر: " + time(gw, 80) + "\nالإنترنت: " + time("1.1.1.1", 443);
+            runOnUiThread(() -> out.setText(result));
+        }).start();
+    }
+
+    private String time(String host, int port) {
+        long start = System.nanoTime();
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, port), 3000);
+            return (System.nanoTime() - start) / 1000000 + " ms";
+        } catch (Exception e) {
+            return "مفيش رد";
+        }
+    }
+
+    private void password() {
+        String chars = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789@#$%";
+        SecureRandom r = new SecureRandom();
+        StringBuilder p = new StringBuilder();
+        for (int i = 0; i < 16; i++) p.append(chars.charAt(r.nextInt(chars.length())));
+        new AlertDialog.Builder(this).setTitle("باسورد جديد").setMessage(p)
+            .setPositiveButton("نسخ", (d, w) -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText("password", p)))
+            .setNegativeButton("إغلاق", null).show();
+    }
+
+    private void editAddress() {
+        EditText input = new EditText(this);
+        input.setText(routerHost());
+        new AlertDialog.Builder(this).setTitle("عنوان الراوتر (فاضي = تلقائي)").setView(input)
+            .setPositiveButton("حفظ", (d, w) ->
+                prefs.edit().putString("host", input.getText().toString().trim()).apply())
+            .show();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) web.goBack();
+        else if (web != null || root.getChildCount() != 6) showHome();
+        else super.onBackPressed();
+    }
+}
