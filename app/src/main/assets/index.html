@@ -71,7 +71,7 @@ function call(method, a = '', b = '') {
 }
 function onResult(id, good, value) { const w = waiting[id]; delete waiting[id]; if (w) (good ? w.ok : w.fail)(value); }
 const errors = { '-1': 'مفيش اتصال بالرسيفر', '-2': 'الجهاز ده مش بيدعم G-MScreen', '-3': 'الرسيفر وصل لأقصى عدد موبايلات',
-  '-4': 'الرسيفر مبعتش رابط البث', 5: 'الرسيفر مردش', 9: 'كلمة السر غلط',
+  '-4': 'الرسيفر مبعتش رابط البث', '-7': 'الرسيفر بيقول إن البث للموبايل (SAT>IP) مقفول. دوّر عليه في إعدادات الشبكة وشغّله.', 5: 'الرسيفر مردش', 9: 'كلمة السر غلط',
   16: 'القناة بيتسجل منها دلوقتي', 17: 'اقفل القائمة اللي على التلفزيون الأول' };
 const say = t => $('msg').textContent = t || '';
 const oops = code => say(errors[code] || 'حصلت مشكلة (كود ' + code + ')');
@@ -102,6 +102,8 @@ function show(tab) {
 }
 function el(tag, text, cls) { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; }
 
+// XML receivers report the value to send back as ChannelType, JSON ones as Radio
+const tvState = c => c.ChannelType || c.Radio || '0';
 function render() {
   const q = $('search').value.trim().toLowerCase();
   const list = $('list');
@@ -112,10 +114,10 @@ function render() {
   for (const c of items.slice(0, 300)) {
     const row = el('div', '', 'row');
     const name = el('button', (c.Scramble === '1' ? '🔒 ' : '') + c.ServiceName, 'name' + (c.ServiceID === playing ? ' playing' : ''));
-    name.onclick = () => call('tune', c.ServiceID, c.Radio || '0').then(() => { playing = c.ServiceID; recent = [c.ServiceName, ...recent.filter(n => n !== c.ServiceName)].slice(0, 10); store.set('recent', recent); say(''); render(); }, oops);
+    name.onclick = () => call('tune', c.ServiceID, tvState(c)).then(() => { playing = c.ServiceID; recent = [c.ServiceName, ...recent.filter(n => n !== c.ServiceName)].slice(0, 10); store.set('recent', recent); say(''); render(); }, oops);
     const watch = el('button', '▶', 'small');
     watch.setAttribute('aria-label', 'شاهد على الموبايل');
-    watch.onclick = () => call('watch', c.ServiceID, c.Radio || '0').then(() => say(''), oops);
+    watch.onclick = () => call('watch', c.ServiceID, tvState(c)).then(() => say(''), oops);
     const star = el('button', favs.has(c.ServiceName) ? '★' : '☆', 'small');
     star.setAttribute('aria-label', 'مفضلة');
     star.onclick = () => { favs.has(c.ServiceName) ? favs.delete(c.ServiceName) : favs.add(c.ServiceName); store.set('favs', [...favs]); render(); };

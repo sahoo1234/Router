@@ -34,6 +34,8 @@ final class Receiver implements Closeable {
     boolean useJson = true;
     String model = "";
     int platform;
+    /** Flag bits 3-4: the original app treats 2 as "streaming switched off". */
+    int sat2ip;
     long timeoutMs = 8000;
     private volatile int lastRequest;
 
@@ -97,6 +99,7 @@ final class Receiver implements Closeable {
             if ((flags & 1) != 0) throw new Failure("receiver is full", -3);
             model = (String) id[0];
             platform = (Integer) id[2];
+            sat2ip = (flags >> 3) & 3;
             useJson = (flags & 0x40) != 0;
             socket.setSoTimeout(0);
         } catch (IOException e) {
@@ -309,6 +312,7 @@ final class Receiver implements Closeable {
     }
 
     String streamUrl(String id, String radio) throws IOException {
+        if (sat2ip == 2) throw new Failure("streaming is off", -7);
         Map<String, String> item = map("TvState", radio, "ProgramId", id);
         // The original app adds these for transcoding platforms; without them the box hangs up.
         if (platform == 32 || platform == 71 || platform == 72 || platform == 74) {

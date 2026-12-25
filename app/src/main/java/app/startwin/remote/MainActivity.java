@@ -71,7 +71,7 @@ public class MainActivity extends Activity implements Receiver.Listener, SensorE
             Receiver r = new Receiver(this);
             r.connect(a, 20000);
             receiver = r;
-            return r.model + " (" + r.platform + (r.useJson ? " J)" : " X)");
+            return r.model + " (" + r.platform + (r.useJson ? " J s" : " X s") + r.sat2ip + ")";
         }
         Receiver r = receiver;
         if (r == null) throw new Receiver.Failure("not connected", -1);
