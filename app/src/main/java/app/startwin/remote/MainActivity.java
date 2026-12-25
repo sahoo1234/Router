@@ -4,12 +4,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
+import android.hardware.*;
 import android.os.Bundle;
 import android.webkit.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-public class MainActivity extends Activity implements Receiver.Listener {
+public class MainActivity extends Activity implements Receiver.Listener, SensorEventListener {
     private WebView web;
     private volatile Receiver receiver;
     private volatile boolean streaming;
@@ -29,13 +30,28 @@ public class MainActivity extends Activity implements Receiver.Listener {
     }
 
     private final class Bridge {
+        /** Starts or stops the compass for the dish-pointing screen. */
+        @JavascriptInterface
+        public void compass(final boolean on, final double lat, final double lon) {
+            runOnUiThread(() -> {
+                SensorManager sm = (SensorManager) getSystemService(SENSOR_SERVICE);
+                sm.unregisterListener(MainActivity.this);
+                Sensor s = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+                if (!on) return;
+                if (s == null) { js("onHeading(null)"); return; }
+                // Magnetic north to true north at the chosen place.
+                declination = new GeomagneticField((float) lat, (float) lon, 0, System.currentTimeMillis()).getDeclination();
+                sm.registerListener(MainActivity.this, s, SensorManager.SENSOR_DELAY_UI);
+            });
+        }
+
         @JavascriptInterface
         public void call(final int id, final String method, final String a, final String b) {
             worker.execute(() -> {
                 try {
                     reply(id, true, run(method, a, b));
                 } catch (Receiver.Failure e) {
-                    reply(id, false, e.status);
+                    reply(id, false, e.status == -6 ? e.getMessage() : (Object) e.status);
                 } catch (Exception e) {
                     reply(id, false, -1);
                 }
@@ -70,15 +86,29 @@ public class MainActivity extends Activity implements Receiver.Listener {
                 String scheme = url.getScheme();
                 if (scheme == null || !(scheme.equals("rtsp") || scheme.equals("http")))
                     throw new Receiver.Failure("bad stream address", -4);
-                Intent view = new Intent(Intent.ACTION_VIEW);
-                view.setDataAndType(url, "video/*");
                 streaming = true;
-                try { startActivity(view); }
-                catch (android.content.ActivityNotFoundException e) { throw new Receiver.Failure("no player", -5); }
+                startActivity(new Intent(this, PlayerActivity.class).setData(url));
                 return true;
             }
             default: throw new Receiver.Failure("unknown", -1);
         }
+    }
+
+    private float declination;
+
+    @Override public void onSensorChanged(SensorEvent e) {
+        float[] matrix = new float[9], angles = new float[3];
+        SensorManager.getRotationMatrixFromVector(matrix, e.values);
+        SensorManager.getOrientation(matrix, angles);
+        double heading = (Math.toDegrees(angles[0]) + declination + 360) % 360;
+        js("onHeading(" + Math.round(heading) + ")");
+    }
+
+    @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
+
+    @Override protected void onPause() {
+        super.onPause();
+        ((SensorManager) getSystemService(SENSOR_SERVICE)).unregisterListener(this);
     }
 
     private void js(String code) {

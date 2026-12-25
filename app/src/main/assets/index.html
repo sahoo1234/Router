@@ -34,6 +34,17 @@ nav{display:flex;gap:8px;padding:10px 12px}nav button{flex:1}
   <div id="list"></div>
 </section>
 <section id="remote"><div class="row"><select id="sleep" aria-label="مؤقت النوم"><option value="0">مؤقت النوم: مقفول</option><option value="15">اقفل بعد 15 دقيقة</option><option value="30">اقفل بعد 30 دقيقة</option><option value="60">اقفل بعد ساعة</option><option value="90">اقفل بعد ساعة ونص</option></select></div></section>
+<section id="finder">
+  <label for="sat">القمر</label>
+  <select id="sat"><option value="-7">نايل سات 7° غرب</option><option value="26">بدر / سهيل سات 26° شرق</option><option value="13">هوت بيرد 13° شرق</option><option value="19.2">أسترا 19.2° شرق</option></select>
+  <label for="city">مكانك</label>
+  <select id="city"><option value="30.04,31.24">القاهرة</option><option value="31.2,29.92">الإسكندرية</option><option value="31.04,31.38">المنصورة</option><option value="30.79,31">طنطا</option><option value="30.59,32.27">الإسماعيلية</option><option value="29.31,30.84">الفيوم</option><option value="28.09,30.75">المنيا</option><option value="27.18,31.18">أسيوط</option><option value="26.56,31.69">سوهاج</option><option value="25.69,32.64">الأقصر</option><option value="24.09,32.9">أسوان</option><option value="27.26,33.81">الغردقة</option></select>
+  <div id="angles" style="font-size:18px;line-height:2"></div>
+  <div id="arrow" aria-hidden="true" style="font-size:96px;text-align:center;line-height:1.2">↑</div>
+  <div id="turn" style="text-align:center;font-size:20px;font-weight:700"></div>
+  <p>امسك الموبايل مسطح وبعيد عن الحديد والطبق نفسه. ده بيحدد الاتجاه بالبوصلة، مش بيقيس قوة الإشارة. للإشارة اضغط Info وبص على التلفزيون.</p>
+  <button id="info">Info على الرسيفر</button>
+</section>
 <section id="setup" class="on">
   <button id="find" class="blue">دوّر على الرسيفر</button>
   <div id="found"></div>
@@ -43,7 +54,7 @@ nav{display:flex;gap:8px;padding:10px 12px}nav button{flex:1}
   <p>لازم الموبايل والرسيفر يكونوا على نفس الواي فاي.</p>
 </section>
 </main>
-<nav><button data-tab="channels">القنوات</button><button data-tab="remote">الريموت</button><button data-tab="setup" class="blue">التوصيل</button></nav>
+<nav><button data-tab="finder">ساتفيندر</button><button data-tab="channels">القنوات</button><button data-tab="remote">الريموت</button><button data-tab="setup" class="blue">التوصيل</button></nav>
 <script>
 const $ = id => document.getElementById(id);
 const store = {
@@ -59,12 +70,32 @@ function call(method, a = '', b = '') {
 }
 function onResult(id, good, value) { const w = waiting[id]; delete waiting[id]; if (w) (good ? w.ok : w.fail)(value); }
 const errors = { '-1': 'مفيش اتصال بالرسيفر', '-2': 'الجهاز ده مش بيدعم G-MScreen', '-3': 'الرسيفر وصل لأقصى عدد موبايلات',
-  '-4': 'الرسيفر مبعتش رابط البث', '-5': 'نزّل برنامج VLC عشان تتفرج', 5: 'الرسيفر مردش', 9: 'كلمة السر غلط',
+  '-4': 'الرسيفر مبعتش رابط البث', 5: 'الرسيفر مردش', 9: 'كلمة السر غلط',
   16: 'القناة بيتسجل منها دلوقتي', 17: 'اقفل القائمة اللي على التلفزيون الأول' };
 const say = t => $('msg').textContent = t || '';
 const oops = code => say(errors[code] || 'حصلت مشكلة (كود ' + code + ')');
 
+let azimuth = 0;
+function dish() {
+  const [lat, lon] = $('city').value.split(',').map(Number), rad = Math.PI / 180;
+  const d = (lon - +$('sat').value) * rad, c = Math.cos(d) * Math.cos(lat * rad);
+  azimuth = 180 + Math.atan(Math.tan(d) / Math.sin(lat * rad)) / rad;
+  const elevation = Math.atan((c - 0.1512) / Math.sqrt(1 - c * c)) / rad;
+  $('angles').textContent = 'الاتجاه: ' + azimuth.toFixed(1) + '° من الشمال — الارتفاع: ' + elevation.toFixed(1) + '°';
+  return [lat, lon];
+}
+function onHeading(h) {
+  if (h === null) { $('turn').textContent = 'موبايلك مفيهوش بوصلة'; return; }
+  const diff = Math.round(((azimuth - h + 540) % 360) - 180);
+  $('arrow').style.transform = 'rotate(' + diff + 'deg)';
+  $('turn').textContent = Math.abs(diff) <= 3 ? '✓ انت في الاتجاه الصح' : 'لف ' + Math.abs(diff) + '° ' + (diff > 0 ? 'يمين' : 'شمال');
+}
+function compass(tab) {
+  const [lat, lon] = dish();
+  if (window.Native && Native.compass) Native.compass(tab === 'finder', lat, lon);
+}
 function show(tab) {
+  compass(tab);
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === tab));
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('blue', b.dataset.tab === tab));
 }
@@ -155,6 +186,11 @@ document.querySelectorAll('.filter').forEach(b => b.onclick = () => {
   render();
 });
 $('search').oninput = render;
+$('sat').onchange = $('city').onchange = () => { store.set('dish', [$('sat').value, $('city').value]); compass('finder'); };
+$('info').onclick = () => call('key', 57).then(() => say(''), oops);
+const place = store.get('dish', null);
+if (place) { $('sat').value = place[0]; $('city').value = place[1]; }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('finder').classList.contains('on')) compass('finder'); });
 $('reload').onclick = () => connected ? refresh() : say(errors['-1']);
 $('connect').onclick = () => { const ip = $('ip').value.trim(); ip ? connect(ip) : say('اكتب العنوان الأول'); };
 $('find').onclick = async () => {

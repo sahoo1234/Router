@@ -268,12 +268,25 @@ final class Receiver implements Closeable {
             }
             int before = all.size();
             for (Map<String, String> c : page) {
+                // Older XML receivers say ProgramId/ProgramName instead of ServiceID/ServiceName.
+                alias(c, "ServiceID", "ProgramId");
+                alias(c, "ServiceName", "ProgramName");
                 String id = c.get("ServiceID");
                 if (id != null && seen.add(id)) all.add(c);
             }
             if (all.size() == before) break;
         }
+        if (all.isEmpty() && total != 0) {
+            // Say what came back so an unknown firmware can be diagnosed from a screenshot.
+            List<Map<String, String>> first = ask(0, null, map("FromIndex", "0", "ToIndex", "99"));
+            String fields = first.isEmpty() ? "empty" : String.join(",", first.get(0).keySet());
+            throw new Failure("no channels: " + (useJson ? "JSON " : "XML ") + "total=" + total + " " + fields, -6);
+        }
         return all;
+    }
+
+    private static void alias(Map<String, String> m, String name, String other) {
+        if (!m.containsKey(name) && m.containsKey(other)) m.put(name, m.get(other));
     }
 
     String playing() throws IOException {
