@@ -16,7 +16,7 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.*;
 
 final class Receiver implements Closeable {
-    interface Listener { void changed(int type); void lost(); }
+    interface Listener { void changed(int type); void lost(String why); }
 
     static final class Failure extends IOException {
         final int status;
@@ -34,6 +34,7 @@ final class Receiver implements Closeable {
     boolean useJson = true;
     String model = "";
     long timeoutMs = 8000;
+    private volatile int lastRequest;
 
     Receiver(Listener listener) { this.listener = listener; }
 
@@ -124,7 +125,11 @@ final class Receiver implements Closeable {
             byte[] head = new byte[16];
             while (open) {
                 in.readFully(head);
-                if (head[0] != 'G' || head[1] != 'C' || head[2] != 'D' || head[3] != 'H') throw new IOException("bad header");
+                if (head[0] != 'G' || head[1] != 'C' || head[2] != 'D' || head[3] != 'H') {
+                    StringBuilder hex = new StringBuilder("bad header");
+                    for (byte x : head) hex.append(String.format(" %02x", x & 0xFF));
+                    throw new IOException(hex.toString());
+                }
                 ByteBuffer b = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN);
                 int length = b.getInt(4), type = b.getInt(8), status = b.getInt(12);
                 if (length < 0 || length > MAX_BODY) throw new IOException("bad length");
@@ -137,7 +142,8 @@ final class Receiver implements Closeable {
         } catch (IOException e) {
             boolean wasOpen = open;
             close();
-            if (wasOpen) listener.lost();
+            if (wasOpen) listener.lost("#" + lastRequest + " " + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : " " + e.getMessage()));
         }
     }
 
@@ -168,6 +174,7 @@ final class Receiver implements Closeable {
 
     private void post(int request, Map<String, String> item) throws IOException {
         if (!open) throw new Failure("not connected", -1);
+        if (request != 26) lastRequest = request;
         send(encode(request, item, null));
     }
 
@@ -178,6 +185,7 @@ final class Receiver implements Closeable {
         BlockingQueue<Object[]> q = new LinkedBlockingQueue<>();
         waiters.put(request, q);
         try {
+            lastRequest = request;
             send(encode(request, item, fields));
             Object[] reply = q.poll(timeoutMs, TimeUnit.MILLISECONDS);
             if (reply == null) throw new Failure("timeout", 5);

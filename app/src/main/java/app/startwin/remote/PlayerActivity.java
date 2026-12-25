@@ -32,7 +32,7 @@ public class PlayerActivity extends Activity {
         player.attachViews(video, null, false, false);
         player.setEventListener(event -> {
             if (event.type == MediaPlayer.Event.EncounteredError)
-                runOnUiThread(() -> Toast.makeText(this, "مقدرتش أشغل البث", Toast.LENGTH_LONG).show());
+                runOnUiThread(() -> Toast.makeText(this, "مقدرتش أشغل البث: " + getIntent().getData(), Toast.LENGTH_LONG).show());
         });
         Media media = new Media(vlc, getIntent().getData());
         media.addOption(":network-caching=1500");

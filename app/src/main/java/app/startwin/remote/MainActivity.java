@@ -120,7 +120,7 @@ public class MainActivity extends Activity implements Receiver.Listener, SensorE
     }
 
     @Override public void changed(int type) { js("onReceiverEvent(" + type + ")"); }
-    @Override public void lost() { js("onReceiverEvent(-1)"); }
+    @Override public void lost(String why) { js("onReceiverEvent(-1," + Json.write(why) + ")"); }
 
     @Override protected void onResume() {
         super.onResume();

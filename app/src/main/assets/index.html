@@ -143,8 +143,16 @@ async function connect(ip) {
     show('channels'); await refresh();
   } catch (e) { connected = false; $('state').textContent = 'غير متصل'; oops(e); }
 }
-function onReceiverEvent(type) {
-  if (type === -1) { connected = false; $('state').textContent = 'غير متصل'; say('الاتصال اتقطع. اضغط "اتصل" تاني.'); }
+let lastDrop = 0;
+function onReceiverEvent(type, why) {
+  if (type === -1) {
+    connected = false; $('state').textContent = 'غير متصل';
+    const note = 'الرسيفر قفل الاتصال (' + why + ')';
+    say(note);
+    // retry once; a second drop within 20 seconds waits for the user
+    if (Date.now() - lastDrop > 20000) setTimeout(() => connect(store.get('ip', '')).then(() => say(note)), 1500);
+    lastDrop = Date.now();
+  }
   else if (type === 2001) call('playing').then(p => { playing = p; render(); }, () => {});
   else if (type === 2002 || type === 2004) refresh();
 }
