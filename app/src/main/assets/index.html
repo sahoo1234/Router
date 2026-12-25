@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box;font-family:sans-serif}
+body{margin:0;height:100vh;display:flex;flex-direction:column;background:#0f1420;color:#f2f4f8}
+header{display:flex;justify-content:space-between;padding:12px 16px;font-weight:700}
+#state{font-weight:400;font-size:13px;color:#a9b4c7}
+main{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 12px}
+section{display:none;flex:1;min-height:0;flex-direction:column;gap:10px;overflow-y:auto}
+section.on{display:flex}
+button,input,select{min-height:48px;border:0;border-radius:12px;background:#19202f;color:#f2f4f8;font-size:16px;padding:0 12px}
+button:active{filter:brightness(1.6)}
+.blue{background:#2563eb}.red{background:#b3261e}
+.row{display:flex;gap:8px;flex-shrink:0}.row>*{flex:1}
+.row .small{flex:0 0 52px}
+#list{overflow-y:auto;min-height:0;flex:1;display:flex;flex-direction:column;gap:8px}
+.name{text-align:right}.name.playing{background:#1e3a70;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;direction:ltr;flex-shrink:0}
+nav{display:flex;gap:8px;padding:10px 12px}nav button{flex:1}
+#msg{min-height:20px;padding:0 16px;font-size:13px;color:#ffc857}
+</style>
+</head>
+<body>
+<header><span>ريموت ستار توين</span><span id="state">غير متصل</span></header>
+<div id="msg" role="status"></div>
+<main>
+<section id="channels">
+  <input id="search" placeholder="دوّر على قناة…" aria-label="بحث">
+  <div class="row"><button data-f="all" class="filter blue">الكل</button><button data-f="fav" class="filter">المفضلة</button><button data-f="recent" class="filter">الأخيرة</button><button data-f="radio" class="filter">راديو</button><button id="reload">تحديث</button></div>
+  <div id="list"></div>
+</section>
+<section id="remote"><div class="row"><select id="sleep" aria-label="مؤقت النوم"><option value="0">مؤقت النوم: مقفول</option><option value="15">اقفل بعد 15 دقيقة</option><option value="30">اقفل بعد 30 دقيقة</option><option value="60">اقفل بعد ساعة</option><option value="90">اقفل بعد ساعة ونص</option></select></div></section>
+<section id="setup" class="on">
+  <button id="find" class="blue">دوّر على الرسيفر</button>
+  <div id="found"></div>
+  <label for="ip">أو اكتب عنوان IP بتاع الرسيفر</label>
+  <input id="ip" dir="ltr" inputmode="decimal" placeholder="192.168.1.10">
+  <button id="connect">اتصل</button>
+  <p>لازم الموبايل والرسيفر يكونوا على نفس الواي فاي.</p>
+</section>
+</main>
+<nav><button data-tab="channels">القنوات</button><button data-tab="remote">الريموت</button><button data-tab="setup" class="blue">التوصيل</button></nav>
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+let next = 0, channels = [], playing = '', filter = 'all', connected = false;
+const waiting = {};
+const favs = new Set(store.get('favs', []));
+let recent = store.get('recent', []);
+function call(method, a = '', b = '') {
+  return new Promise((ok, fail) => { const id = ++next; waiting[id] = { ok, fail }; Native.call(id, method, String(a), String(b)); });
+}
+function onResult(id, good, value) { const w = waiting[id]; delete waiting[id]; if (w) (good ? w.ok : w.fail)(value); }
+const errors = { '-1': 'مفيش اتصال بالرسيفر', '-2': 'الجهاز ده مش بيدعم G-MScreen', '-3': 'الرسيفر وصل لأقصى عدد موبايلات',
+  '-4': 'الرسيفر مبعتش رابط البث', '-5': 'نزّل برنامج VLC عشان تتفرج', 5: 'الرسيفر مردش', 9: 'كلمة السر غلط',
+  16: 'القناة بيتسجل منها دلوقتي', 17: 'اقفل القائمة اللي على التلفزيون الأول' };
+const say = t => $('msg').textContent = t || '';
+const oops = code => say(errors[code] || 'حصلت مشكلة (كود ' + code + ')');
+
+function show(tab) {
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === tab));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('blue', b.dataset.tab === tab));
+}
+function el(tag, text, cls) { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; }
+
+function render() {
+  const q = $('search').value.trim().toLowerCase();
+  const list = $('list');
+  list.textContent = '';
+  const items = channels.filter(c => (c.ServiceName || '').toLowerCase().includes(q))
+    .filter(c => filter === 'fav' ? favs.has(c.ServiceName) : filter === 'radio' ? c.Radio === '1' : filter === 'recent' ? recent.includes(c.ServiceName) : true)
+    .sort((a, b) => filter === 'recent' ? recent.indexOf(a.ServiceName) - recent.indexOf(b.ServiceName) : favs.has(b.ServiceName) - favs.has(a.ServiceName));
+  for (const c of items.slice(0, 300)) {
+    const row = el('div', '', 'row');
+    const name = el('button', (c.Scramble === '1' ? '🔒 ' : '') + c.ServiceName, 'name' + (c.ServiceID === playing ? ' playing' : ''));
+    name.onclick = () => call('tune', c.ServiceID, c.Radio || '0').then(() => { playing = c.ServiceID; recent = [c.ServiceName, ...recent.filter(n => n !== c.ServiceName)].slice(0, 10); store.set('recent', recent); say(''); render(); }, oops);
+    const watch = el('button', '▶', 'small');
+    watch.setAttribute('aria-label', 'شاهد على الموبايل');
+    watch.onclick = () => call('watch', c.ServiceID, c.Radio || '0').then(() => say(''), oops);
+    const star = el('button', favs.has(c.ServiceName) ? '★' : '☆', 'small');
+    star.setAttribute('aria-label', 'مفضلة');
+    star.onclick = () => { favs.has(c.ServiceName) ? favs.delete(c.ServiceName) : favs.add(c.ServiceName); store.set('favs', [...favs]); render(); };
+    row.append(name, watch, star);
+    list.append(row);
+  }
+  if (!items.length) list.append(el('p', 'مفيش قنوات'));
+  else if (items.length > 300) list.append(el('p', 'اكتب في البحث عشان تشوف باقي القنوات'));
+}
+
+async function refresh() {
+  say('بجيب القنوات…');
+  try { channels = await call('channels'); say(''); } catch (e) { oops(e); }
+  try { playing = await call('playing'); } catch (e) {}
+  render();
+}
+async function connect(ip) {
+  say('بتصل…');
+  try {
+    const model = await call('connect', ip);
+    connected = true; store.set('ip', ip);
+    $('state').textContent = 'متصل: ' + model;
+    show('channels'); await refresh();
+  } catch (e) { connected = false; $('state').textContent = 'غير متصل'; oops(e); }
+}
+function onReceiverEvent(type) {
+  if (type === -1) { connected = false; $('state').textContent = 'غير متصل'; say('الاتصال اتقطع. اضغط "اتصل" تاني.'); }
+  else if (type === 2001) call('playing').then(p => { playing = p; render(); }, () => {});
+  else if (type === 2002 || type === 2004) refresh();
+}
+
+// Key codes of the standard G-MScreen table
+const rows = [
+  [['Power', 0, 'red'], ['Mute', 23], ['TV/Radio', 22]],
+  [['Menu', 6], ['▲', 1], ['EXIT', 7]],
+  [['◀', 3], ['OK', 5, 'blue'], ['▶', 4]],
+  [['Info', 57], ['▼', 2], ['EPG', 32]],
+  [['VOL +', 35], ['Recall', 29], ['CH +', 69]],
+  [['VOL −', 36], ['FAV', 33], ['CH −', 70]],
+  [['1', 13], ['2', 14], ['3', 15]], [['4', 16], ['5', 17], ['6', 18]], [['7', 19], ['8', 20], ['9', 21]],
+  [['SAT', 30], ['0', 12], ['SUB', 31]],
+  [['⏪', 59], ['⏯', 61], ['⏩', 60]],
+  [['REC', 58], ['⏸', 63], ['⏹', 62]],
+  [['Red', 8], ['Audio', 54], ['Green', 9]],
+  [['Yellow', 10], ['Text', 34], ['Blue', 11]]
+];
+const grid = el('div', '', 'grid');
+for (const [label, code, cls] of rows.flat()) {
+  const b = el('button', label, cls);
+  b.onclick = () => { if (navigator.vibrate) navigator.vibrate(20); (code ? call('key', code) : call('power')).then(() => say(''), oops); };
+  grid.append(b);
+}
+$('remote').append(grid);
+
+let sleepTimer;
+$('sleep').onchange = () => {
+  clearTimeout(sleepTimer);
+  const minutes = +$('sleep').value;
+  if (!minutes) return say('');
+  say('المؤقت شغال. سيب التطبيق مفتوح.');
+  sleepTimer = setTimeout(() => { $('sleep').value = '0'; call('power').then(() => say(''), oops); }, minutes * 60000);
+};
+// reconnect when coming back to the app after the connection dropped
+document.addEventListener('visibilitychange', () => { const ip = store.get('ip', ''); if (!document.hidden && !connected && ip && window.Native) connect(ip); });
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
+document.querySelectorAll('.filter').forEach(b => b.onclick = () => {
+  filter = b.dataset.f;
+  document.querySelectorAll('.filter').forEach(x => x.classList.toggle('blue', x === b));
+  render();
+});
+$('search').oninput = render;
+$('reload').onclick = () => connected ? refresh() : say(errors['-1']);
+$('connect').onclick = () => { const ip = $('ip').value.trim(); ip ? connect(ip) : say('اكتب العنوان الأول'); };
+$('find').onclick = async () => {
+  say('بدوّر… استنى شوية');
+  try {
+    const found = await call('discover');
+    $('found').textContent = '';
+    say(found.length ? '' : 'ملقتش حاجة. اكتب العنوان بإيدك.');
+    for (const r of found) {
+      const b = el('button', r.model + ' — ' + r.ip);
+      b.onclick = () => { $('ip').value = r.ip; connect(r.ip); };
+      $('found').append(b);
+    }
+  } catch (e) { oops(e); }
+};
+const saved = store.get('ip', '');
+if (saved) { $('ip').value = saved; if (window.Native) connect(saved); }
+</script>
+</body>
+</html>
