@@ -33,6 +33,7 @@ final class Receiver implements Closeable {
     private ScheduledExecutorService keepalive;
     boolean useJson = true;
     String model = "";
+    int platform;
     long timeoutMs = 8000;
     private volatile int lastRequest;
 
@@ -53,7 +54,7 @@ final class Receiver implements Closeable {
         if (!new String(p, 0, 12, StandardCharsets.US_ASCII).equals("39WwijOog54a")) return null;
         int end = 20;
         while (end < 52 && p[end] != 0) end++;
-        return new Object[] { new String(p, 20, end - 20, StandardCharsets.US_ASCII).trim(), p[84] & 0xFF };
+        return new Object[] { new String(p, 20, end - 20, StandardCharsets.US_ASCII).trim(), p[84] & 0xFF, p[72] & 0xFF };
     }
 
     /** Receivers announce themselves on UDP 25860; we only listen. */
@@ -95,6 +96,7 @@ final class Receiver implements Closeable {
             int flags = (Integer) id[1];
             if ((flags & 1) != 0) throw new Failure("receiver is full", -3);
             model = (String) id[0];
+            platform = (Integer) id[2];
             useJson = (flags & 0x40) != 0;
             socket.setSoTimeout(0);
         } catch (IOException e) {
@@ -307,7 +309,13 @@ final class Receiver implements Closeable {
     }
 
     String streamUrl(String id, String radio) throws IOException {
-        List<Map<String, String>> r = ask(1009, map("TvState", radio, "ProgramId", id), null);
+        Map<String, String> item = map("TvState", radio, "ProgramId", id);
+        // The original app adds these for transcoding platforms; without them the box hangs up.
+        if (platform == 32 || platform == 71 || platform == 72 || platform == 74) {
+            item.put("iResolutionRatio", "1");
+            item.put("iBitrate", "0");
+        }
+        List<Map<String, String>> r = ask(1009, item, null);
         String url = r.isEmpty() ? "" : r.get(0).getOrDefault("url", "");
         if (url.isEmpty()) throw new Failure("no stream", -4);
         return url;

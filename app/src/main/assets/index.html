@@ -139,7 +139,7 @@ async function connect(ip) {
   try {
     const model = await call('connect', ip);
     connected = true; store.set('ip', ip);
-    $('state').textContent = 'متصل: ' + model;
+    $('state').textContent = 'متصل: ' + model; $('state').dataset.box = model;
     show('channels'); await refresh();
   } catch (e) { connected = false; $('state').textContent = 'غير متصل'; oops(e); }
 }
@@ -147,7 +147,7 @@ let lastDrop = 0;
 function onReceiverEvent(type, why) {
   if (type === -1) {
     connected = false; $('state').textContent = 'غير متصل';
-    const note = 'الرسيفر قفل الاتصال (' + why + ')';
+    const note = 'الرسيفر قفل الاتصال (' + why + ') ' + $('state').dataset.box;
     say(note);
     // retry once; a second drop within 20 seconds waits for the user
     if (Date.now() - lastDrop > 20000) setTimeout(() => connect(store.get('ip', '')).then(() => say(note)), 1500);
